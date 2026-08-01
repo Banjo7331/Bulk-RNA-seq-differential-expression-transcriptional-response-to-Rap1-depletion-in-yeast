@@ -1,0 +1,10 @@
+# Configuration for the Snakemake workflow.
+samples_csv: "samples.csv"
+adapter: "AGATCGGAAGAGC"     # Illumina TruSeq universal adapter
+quality_cutoff: 20
+min_length: 20
+threads: 2
+# salmon is taken from PATH if available, else this local copy:
+salmon_fallback: "tools/salmon-latest_linux_x86_64/bin/salmon"
+# Differential-expression contrast (handled inside 04_deseq2.py):
+#   control = Rap1_noInduction, treated = Rap1_induction2h

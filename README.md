@@ -1,0 +1,209 @@
+# Bulk RNA-seq differential expression: transcriptional response to Rap1 depletion in yeast
+
+A small, fully reproducible RNA-seq pipeline that goes from **raw FASTQ reads to
+biologically interpreted differential expression** in *Saccharomyces cerevisiae*.
+Built as a portfolio project to show the complete arc a real analysis needs:
+a clear biological question, quality control, quantification, statistics, and an
+interpretation that connects back to known biology.
+
+```
+FASTQ ──▶ cutadapt (QC + trim) ──▶ salmon (quantify) ──▶ pydeseq2 (DESeq2) ──▶ figures + interpretation
+```
+
+Everything is written first as transparent `bash` + Python steps (so each stage
+is easy to read and learn from) and then wrapped as a one-command Snakemake
+workflow. The whole thing runs on the bundled test data in **under a minute** on
+a 2-core laptop, and scales to the full published experiment with a single flag.
+
+---
+
+## The biological question
+
+**Rap1** is a sequence-specific transcription factor and one of the master
+regulators of the yeast "growth" programme — it activates ribosomal-protein
+genes, glycolytic genes and other highly expressed housekeeping genes.
+
+The data come from an **auxin-inducible degron (AID)** experiment
+([Wu et al., *Molecular Cell* 2018](https://pubmed.ncbi.nlm.nih.gov/30576656/),
+GEO **GSE110004**): a strain in which Rap1 can be degraded on demand by adding
+auxin. This gives a clean way to ask *what happens to the transcriptome when we
+remove Rap1?*
+
+The pipeline compares, **within the same degron strain**, so that only Rap1
+status differs:
+
+| Group | Samples | Meaning |
+|-------|---------|---------|
+| control (`Rap1_noInduction`) | noInd_1/2/3 | no auxin — Rap1 present |
+| treated (`Rap1_induction2h`) | ind2h_1/2/3 | 2 h auxin — Rap1 depleted |
+
+Comparing `+auxin` vs `-auxin` in the *same* strain isolates the effect of
+losing Rap1 from strain-background and auxin side effects — a cleaner contrast
+than "wild-type vs treated". (Wild-type and a 30-minute timepoint are also
+included, and are used in the PCA below.)
+
+---
+
+## Headline result
+
+**PCA of all 12 samples** — principal component 1 orders the samples by *how much
+Rap1 has been depleted*: wild-type on the left, through no-induction and 30 min,
+to 2 h depletion on the right. That gradient is biological signal, not noise.
+
+![PCA](results/figures/pca_all_samples.png)
+
+**Volcano (2 h Rap1 depletion vs control)** — every significant gene moves in the
+**same direction: down**. That is exactly what you expect if you remove an
+*activator*.
+
+![Volcano](results/figures/volcano.png)
+
+The top differentially expressed genes are textbook Rap1 targets — highly
+expressed growth/translation genes:
+
+| gene | log2 fold-change | padj | function |
+|------|------------------|------|----------|
+| **SSA1** (YAL005C) | −1.09 | 6e−34 | HSP70 chaperone |
+| **CDC19** (YAL038W) | −0.82 | 7e−22 | pyruvate kinase (glycolysis) |
+| **EFB1** (YAL003W) | −0.70 | 4e−10 | translation elongation factor 1β |
+| YAL037C-B | −0.87 | 6e−09 | — |
+
+Direction test: **4 / 4 significant genes are down-regulated after Rap1
+depletion (0 up)** — consistent with Rap1 acting as a transcriptional activator.
+
+> ⚠️ **Honest scope.** The bundled test data uses nf-core's chromosome-I-only
+> reference (~120 genes) and reads subsampled to ~50k pairs/sample, so the
+> analysis sees a slice of the genome, not the ribosomal-protein programme in
+> full. The *mechanics are identical* to a full run; to reproduce the complete
+> biology, run `MODE=full` (see below), which pulls the full transcriptome and
+> full libraries. This "develop on tiny data, scale to full data" split is how
+> pipelines are actually built and tested in industry.
+
+---
+
+## How to run
+
+### Option A — local (Python + salmon)
+
+```bash
+# 1. Python deps
+pip install -r requirements.txt
+
+# 2. salmon binary (or use the Docker image below)
+curl -sL https://github.com/COMBINE-lab/salmon/releases/download/v1.10.0/salmon-1.10.0_linux_x86_64.tar.gz \
+  | tar xz -C tools/
+export PATH="$PWD/tools/salmon-latest_linux_x86_64/bin:$PATH"
+
+# 3. run everything (download → QC → quant → counts → DE → figures)
+./run_all.sh
+```
+
+### Option B — Docker (nothing to install but Docker)
+
+```bash
+docker build -t rnaseq-rap1 .
+docker run --rm -v "$PWD":/work -w /work rnaseq-rap1 ./run_all.sh
+```
+
+### Option C — Snakemake (one-command DAG, parallel, resumable)
+
+```bash
+pip install snakemake
+cd workflow && snakemake --cores 2
+```
+
+### Scaling to the full published experiment
+
+```bash
+MODE=full ./run_all.sh
+```
+
+`MODE=full` fetches the complete Ensembl R64-1-1 transcriptome and the full
+FASTQ libraries from ENA (no login), then runs the identical pipeline. Budget
+~30–40 GB of disk and roughly an hour on a laptop.
+
+---
+
+## Reproducibility & benchmarks
+
+| Property | Value |
+|----------|-------|
+| Runtime (test data, 12 samples, from scratch incl. index build) | **~43 s** |
+| Peak RAM | < 2 GB |
+| Cores used | 2 |
+| Input data | ~50 MB (12 paired-end samples) |
+| salmon mapping rate | 81–83 % across all samples (very consistent) |
+| Environment | pinned `requirements.txt` + `Dockerfile` |
+| Determinism | same inputs → same `results/` every run |
+
+Runtime and cost are stated on purpose: a pipeline you can hand to someone else
+and have them reproduce — with the wall-clock and resource footprint written
+down — is worth more than a clever analysis that only runs on the author's
+laptop.
+
+---
+
+## What each step does
+
+| Step | Script | Tool | Purpose |
+|------|--------|------|---------|
+| 0 | `scripts/00_download_data.sh` | curl | fetch reference + reads (test or full) |
+| 1 | `scripts/01_qc_trim.sh` + `qc_metrics.py` | cutadapt | remove adapters & low-quality bases; compute QC metrics from scratch |
+| 2 | `scripts/02_index_quant.sh` | salmon | build transcriptome index; quantify each sample (selective alignment, GC-bias correction) |
+| 3 | `scripts/03_build_counts.py` | pandas | aggregate transcript counts to gene level (tximport-style) |
+| 4 | `scripts/04_deseq2.py` | pydeseq2 | normalise, model (negative binomial), test, and plot |
+
+The QC metrics (`qc_metrics.py`) are computed by hand — per-base Phred quality,
+GC content, read-length distribution, %≥Q30 — rather than calling a black box,
+so the meaning of each QC number is explicit in the code.
+
+---
+
+## Repository layout
+
+```
+.
+├── run_all.sh              # end-to-end driver (bash + Python)
+├── samples.csv             # experiment design (sample, SRR, condition, timepoint)
+├── requirements.txt        # pinned Python deps
+├── Dockerfile              # reproducible salmon + Python environment
+├── scripts/
+│   ├── 00_download_data.sh # data acquisition (MODE=test | full)
+│   ├── 01_qc_trim.sh       # cutadapt trimming + QC
+│   ├── qc_metrics.py       # FASTQ QC metrics, implemented from scratch
+│   ├── 02_index_quant.sh   # salmon index + quantification
+│   ├── 03_build_counts.py  # transcript → gene count matrix
+│   └── 04_deseq2.py        # pydeseq2 DE + all figures
+├── workflow/
+│   ├── Snakefile           # same pipeline as a Snakemake DAG
+│   └── config.yaml
+└── results/
+    ├── de_noInd_vs_ind2h.csv
+    └── figures/            # QC, PCA, volcano, MA, heatmap
+```
+
+---
+
+## Methods (short)
+
+- **Trimming** — cutadapt: Illumina TruSeq adapter removal, 3′ quality trim at
+  Q20, minimum length 20 nt.
+- **Quantification** — salmon selective alignment (`--validateMappings`) against
+  the transcriptome, with `--gcBias` fragment-level GC correction. Library type
+  auto-detected (`-l A`).
+- **Gene-level counts** — transcript counts summed per gene using the
+  transcript→gene map from the Ensembl GTF.
+- **Differential expression** — pydeseq2 (a Python implementation of DESeq2):
+  median-of-ratios size-factor normalisation, gene-wise dispersion shrinkage,
+  Wald test, Benjamini–Hochberg FDR. Significance: `padj < 0.05`.
+- **PCA** — log2 of size-factor-normalised counts, top 500 most-variable genes.
+
+## Data & citations
+
+- Reads / reference (test): [nf-core/test-datasets](https://github.com/nf-core/test-datasets/tree/rnaseq) (chromosome-I subsample of GSE110004).
+- Experiment: Wu ACK *et al.* "Repression of Divergent Noncoding Transcription by a Sequence-Specific Transcription Factor." *Mol Cell* 2018. [PMID 30576656](https://pubmed.ncbi.nlm.nih.gov/30576656/) · GEO [GSE110004](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE110004).
+- Tools: salmon (Patro *et al.* 2017), DESeq2 (Love *et al.* 2014), PyDESeq2 (Muzellec *et al.* 2023), cutadapt (Martin 2011).
+
+## License
+
+MIT — see `LICENSE`.

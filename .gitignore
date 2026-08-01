@@ -1,0 +1,23 @@
+# Raw & intermediate data — regenerate with scripts/00_download_data.sh
+data/
+ref/*.fasta
+ref/*.gtf
+ref/salmon_index/
+tools/
+
+# Heavy per-sample outputs — regenerate with run_all.sh
+results/quant/
+qc/*.json
+qc/*.log
+.snakemake/
+# NB: small result tables (results/*.csv) and figures ARE committed so the
+# repository shows its results without needing a re-run.
+
+# Keep the figures so the repo shows results at a glance
+!results/figures/
+!results/figures/*.png
+
+# Python
+__pycache__/
+*.pyc
+.venv/

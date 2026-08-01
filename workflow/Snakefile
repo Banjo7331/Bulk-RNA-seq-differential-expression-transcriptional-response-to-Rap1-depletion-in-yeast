@@ -1,0 +1,110 @@
+# Snakefile — the same RNA-seq pipeline as a resumable, parallel DAG.
+#
+# Run from the repo root:
+#     snakemake -s workflow/Snakefile --cores 2
+# or from inside workflow/:
+#     cd workflow && snakemake --cores 2
+#
+# Snakemake figures out the dependency graph from the input/output files of each
+# rule, runs independent samples in parallel, and only re-runs what changed.
+import os
+import csv
+
+configfile: os.path.join(workflow.basedir, "config.yaml")
+
+# Operate from the repository root (parent of workflow/)
+ROOT = os.path.abspath(os.path.join(workflow.basedir, ".."))
+workdir: ROOT
+
+# --- read the experiment design -------------------------------------------
+with open(os.path.join(ROOT, config["samples_csv"])) as fh:
+    ROWS = list(csv.DictReader(fh))
+SAMPLE2SRR = {r["sample"]: r["srr"] for r in ROWS}
+SAMPLES = list(SAMPLE2SRR)
+
+SALMON = os.popen("command -v salmon").read().strip() or config["salmon_fallback"]
+
+# --- target: everything the pipeline should produce ------------------------
+rule all:
+    input:
+        "results/gene_counts.csv",
+        "results/de_noInd_vs_ind2h.csv",
+        expand("results/figures/{fig}.png",
+               fig=["qc_per_base_quality", "pca_all_samples",
+                    "volcano", "ma_plot", "heatmap_top_genes"]),
+
+
+# --- 1. adapter/quality trimming (per sample) ------------------------------
+rule trim:
+    input:
+        r1=lambda wc: f"data/{SAMPLE2SRR[wc.sample]}_1.fastq.gz",
+        r2=lambda wc: f"data/{SAMPLE2SRR[wc.sample]}_2.fastq.gz",
+    output:
+        r1="data/trimmed/{sample}_1.trim.fastq.gz",
+        r2="data/trimmed/{sample}_2.trim.fastq.gz",
+        log="qc/{sample}.cutadapt.log",
+    params:
+        adapter=config["adapter"], q=config["quality_cutoff"], m=config["min_length"],
+    threads: config["threads"]
+    shell:
+        r"""
+        cutadapt -a {params.adapter} -A {params.adapter} \
+            -q {params.q} -m {params.m} -j {threads} \
+            -o {output.r1} -p {output.r2} \
+            {input.r1} {input.r2} > {output.log} 2>&1
+        python3 scripts/qc_metrics.py {input.r1} --label {wildcards.sample}_R1 --stage raw --out qc
+        """
+
+
+# --- 2a. salmon index (once) ----------------------------------------------
+rule salmon_index:
+    input:
+        "ref/transcriptome.fasta"
+    output:
+        directory("ref/salmon_index")
+    shell:
+        "{SALMON} index -t {input} -i {output} -k 31"
+
+
+# --- 2b. quantify (per sample) --------------------------------------------
+rule salmon_quant:
+    input:
+        r1="data/trimmed/{sample}_1.trim.fastq.gz",
+        r2="data/trimmed/{sample}_2.trim.fastq.gz",
+        index="ref/salmon_index",
+    output:
+        "results/quant/{sample}/quant.sf"
+    threads: config["threads"]
+    shell:
+        r"""
+        {SALMON} quant -i {input.index} -l A \
+            -1 {input.r1} -2 {input.r2} -p {threads} \
+            --validateMappings --gcBias \
+            -o results/quant/{wildcards.sample} > results/quant/{wildcards.sample}.salmon.log 2>&1
+        """
+
+
+# --- 3. transcript -> gene count matrix ------------------------------------
+rule build_counts:
+    input:
+        quants=expand("results/quant/{sample}/quant.sf", sample=SAMPLES),
+        gtf="ref/genes.gtf",
+    output:
+        "results/gene_counts.csv",
+        "results/gene_info.csv",
+    shell:
+        "python3 scripts/03_build_counts.py"
+
+
+# --- 4. differential expression + figures ----------------------------------
+rule deseq2:
+    input:
+        "results/gene_counts.csv",
+        "results/gene_info.csv",
+    output:
+        "results/de_noInd_vs_ind2h.csv",
+        expand("results/figures/{fig}.png",
+               fig=["qc_per_base_quality", "pca_all_samples",
+                    "volcano", "ma_plot", "heatmap_top_genes"]),
+    shell:
+        "python3 scripts/04_deseq2.py"

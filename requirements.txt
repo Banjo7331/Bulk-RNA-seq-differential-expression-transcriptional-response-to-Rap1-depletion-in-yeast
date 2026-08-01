@@ -1,0 +1,10 @@
+# Python dependencies for the RNA-seq differential-expression pipeline.
+# Pinned to the versions this project was developed and tested against.
+pydeseq2==0.5.4
+cutadapt==5.2
+pandas>=2.0
+numpy>=1.24
+scipy>=1.10
+scikit-learn>=1.3
+matplotlib>=3.7
+seaborn>=0.12

@@ -1,0 +1,13 @@
+sample,srr,condition,timepoint,description
+WT_1,SRR6357070,WT,none,Wild-type replicate 1
+WT_2,SRR6357071,WT,none,Wild-type replicate 2
+WT_3,SRR6357072,WT,none,Wild-type replicate 3
+noInd_1,SRR6357073,Rap1_noInduction,0h,Rap1-AID no auxin replicate 1
+noInd_2,SRR6357074,Rap1_noInduction,0h,Rap1-AID no auxin replicate 2
+noInd_3,SRR6357075,Rap1_noInduction,0h,Rap1-AID no auxin replicate 3
+ind30_1,SRR6357076,Rap1_induction30min,30min,Rap1-AID +auxin 30min replicate 1
+ind30_2,SRR6357077,Rap1_induction30min,30min,Rap1-AID +auxin 30min replicate 2
+ind30_3,SRR6357078,Rap1_induction30min,30min,Rap1-AID +auxin 30min replicate 3
+ind2h_1,SRR6357079,Rap1_induction2h,2h,Rap1-AID +auxin 2h replicate 1
+ind2h_2,SRR6357080,Rap1_induction2h,2h,Rap1-AID +auxin 2h replicate 2
+ind2h_3,SRR6357081,Rap1_induction2h,2h,Rap1-AID +auxin 2h replicate 3
