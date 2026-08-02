@@ -20,8 +20,18 @@
 #   MODE=full scripts/00_download_data.sh  # full mode (real experiment scale)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-MODE="${MODE:-test}"
+MODE="${MODE:-full}"          # DEFAULT: real, full-size libraries from ENA + Ensembl
 mkdir -p data ref
+
+if [ "$MODE" = "full" ]; then
+    echo "############################################################"
+    echo "# MODE=full : downloading the COMPLETE published libraries  #"
+    echo "#   ~tens of millions of reads/sample from ENA (GSE110004)  #"
+    echo "#   + full S. cerevisiae transcriptome from Ensembl.        #"
+    echo "#   Budget ~30-40 GB disk and up to ~1 h on a laptop.       #"
+    echo "#   For a 2-minute smoke test instead:  MODE=test ...       #"
+    echo "############################################################"
+fi
 
 if [ "$MODE" = "test" ]; then
     echo ">> TEST mode: pulling nf-core chromosome-I reference + subsampled reads from GitHub"
@@ -51,15 +61,25 @@ elif [ "$MODE" = "full" ]; then
         curl -L -o ref/genes.gtf.gz "$ENS_GTF"
         gunzip -f ref/genes.gtf.gz
     fi
-    # Full reads from ENA. ENA exposes direct FASTQ FTP links per run accession.
+    # Full reads from ENA. Rather than hand-building FTP paths (fragile), ask the
+    # ENA portal API for the exact FASTQ URLs of each run — this also tells us
+    # whether the run is paired-end (two URLs) or single-end (one).
     tail -n +2 samples.csv | while IFS=, read -r sample srr rest; do
-        p1=${srr:0:6}; sub="00${srr: -1}"
-        url="https://ftp.sra.ebi.ac.uk/vol1/fastq/${p1}/${sub}/${srr}"
-        for r in 1 2; do
-            [ -s "data/${srr}_${r}.fastq.gz" ] || \
-                curl -L -o "data/${srr}_${r}.fastq.gz" "${url}/${srr}_${r}.fastq.gz"
+        api="https://www.ebi.ac.uk/ena/portal/api/filereport?accession=${srr}&result=read_run&fields=fastq_ftp&format=tsv"
+        urls=$(curl -sL --retry 3 "$api" | tail -n +2 | tr ';' '\n' | tr -d '\r')
+        got=0
+        for u in $urls; do
+            [ -z "$u" ] && continue
+            case "$u" in http*) : ;; *) u="https://$u" ;; esac
+            case "$u" in
+                *_1.fastq.gz) out="data/${srr}_1.fastq.gz" ;;
+                *_2.fastq.gz) out="data/${srr}_2.fastq.gz" ;;
+                *) continue ;;                       # skip orphan/unpaired file
+            esac
+            [ -s "$out" ] || curl -L --retry 3 -o "$out" "$u"
+            got=$((got + 1))
         done
-        echo "   $sample ($srr) ready"
+        echo "   $sample ($srr): $got fastq file(s)"
     done
 else
     echo "Unknown MODE='$MODE' (use 'test' or 'full')"; exit 1

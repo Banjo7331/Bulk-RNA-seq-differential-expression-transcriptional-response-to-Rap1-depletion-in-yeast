@@ -14,9 +14,15 @@ FASTQ ─▶ cutadapt ─▶ salmon ─▶ gene counts ─┬▶ pydeseq2 (DESeq
 The pipeline is defined declaratively as a **Snakemake workflow** (each step is a
 rule with explicit inputs/outputs, run in parallel and only re-run when
 something changes). Each rule is a small, readable `bash`/Python script, so you
-can follow exactly what every stage does. The whole thing runs on the bundled
-test data in **~1.5 minutes** on a 2-core laptop, and scales to the full
-published experiment with a single flag.
+can follow exactly what every stage does.
+
+**By default the pipeline downloads the complete, original libraries from a
+public biomedical repository** — the full GSE110004 FASTQ files from the
+European Nucleotide Archive (ENA) and the full *S. cerevisiae* transcriptome from
+Ensembl (`MODE=full`, the default). For a fast smoke test / CI there is also
+`MODE=test`, which uses a chromosome-I subsample hosted on GitHub and finishes in
+~1.5 minutes on a 2-core laptop. Same code path either way — only the input data
+differs.
 
 ---
 
@@ -98,13 +104,14 @@ This is deliberately the *opposite* of "I ran ML and got 100% accuracy": it
 shows the method, quantifies the uncertainty, and validates against biology —
 which is exactly what distinguishes a useful ML result from a misleading one.
 
-> ⚠️ **Honest scope.** The bundled test data uses nf-core's chromosome-I-only
-> reference (~120 genes) and reads subsampled to ~50k pairs/sample, so the
-> analysis sees a slice of the genome, not the ribosomal-protein programme in
-> full. The *mechanics are identical* to a full run; to reproduce the complete
-> biology, run `MODE=full` (see below), which pulls the full transcriptome and
-> full libraries. This "develop on tiny data, scale to full data" split is how
-> pipelines are actually built and tested in industry.
+> ℹ️ **Which data ran here.** The figures above were generated in `MODE=test`
+> (nf-core's chromosome-I subsample, ~120 genes) so they can be regenerated in
+> under two minutes. The **default `MODE=full`** pulls the complete libraries
+> from ENA and the full transcriptome from Ensembl, giving genome-wide results
+> (the full ribosomal-protein programme, thousands of genes). The code path is
+> identical — only the input data differs. Keeping both is deliberate:
+> "develop/test on tiny data, run on full data" is exactly how pipelines are
+> built and validated in industry.
 
 ---
 
@@ -125,7 +132,9 @@ pip install -r requirements.txt
 bash scripts/get_salmon.sh           # Linux only; on macOS use brew/conda instead
 
 # 3. run everything (download → QC → quant → counts → DE → figures)
-./run_all.sh
+#    Default pulls the FULL real libraries (~30-40 GB). For a 2-min check first:
+MODE=test ./run_all.sh
+./run_all.sh            # the full, real-data run
 ```
 
 > **Platform note.** The `salmon` release assets are OS-specific. The Linux
@@ -152,15 +161,19 @@ snakemake -s workflow/Snakefile --cores 2 # build DAG, run in parallel, resume-s
 snakemake -s workflow/Snakefile -n        # dry-run: show the job graph without running
 ```
 
-### Scaling to the full published experiment
+### Data modes
 
 ```bash
-MODE=full ./run_all.sh
+./run_all.sh              # DEFAULT = MODE=full: real, complete libraries
+                          #   from ENA + full transcriptome from Ensembl (no login).
+                          #   Budget ~30–40 GB disk and ~1 h on a laptop.
+
+MODE=test ./run_all.sh    # quick smoke test: chromosome-I subsample from GitHub, ~1.5 min
 ```
 
-`MODE=full` fetches the complete Ensembl R64-1-1 transcriptome and the full
-FASTQ libraries from ENA (no login), then runs the identical pipeline. Budget
-~30–40 GB of disk and roughly an hour on a laptop.
+Both modes run the identical workflow; only the input data differs. `MODE=full`
+fetches each run's FASTQ URLs from the ENA portal API (so it transparently
+handles paired- vs single-end) and the complete Ensembl R64-1-1 transcriptome.
 
 ---
 

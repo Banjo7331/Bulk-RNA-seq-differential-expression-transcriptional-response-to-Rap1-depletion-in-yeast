@@ -12,7 +12,7 @@
 #   CORES=4 ./run_all.sh         # choose core count
 set -euo pipefail
 cd "$(dirname "$0")"
-export MODE="${MODE:-test}"
+export MODE="${MODE:-full}"     # real full-size data by default; MODE=test for a quick smoke test
 CORES="${CORES:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
 
 echo "==> Fetching input data (MODE=$MODE)"

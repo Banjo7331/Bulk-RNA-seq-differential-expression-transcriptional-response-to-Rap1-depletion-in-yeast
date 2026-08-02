@@ -21,6 +21,7 @@ from collections import defaultdict
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GTF = os.path.join(ROOT, "ref", "genes.gtf")
+TRANSCRIPTOME = os.path.join(ROOT, "ref", "transcriptome.fasta")
 SAMPLES = os.path.join(ROOT, "samples.csv")
 QUANT_DIR = os.path.join(ROOT, "results", "quant")
 OUT_COUNTS = os.path.join(ROOT, "results", "gene_counts.csv")
@@ -49,14 +50,52 @@ def parse_gtf(path):
     return tx2gene, gene2name
 
 
+def parse_fasta_headers(path):
+    """Build transcript->gene and gene->name maps from the transcriptome FASTA.
+
+    salmon reports each transcript under the FIRST whitespace-delimited token of
+    its FASTA header, so a map keyed by that token is guaranteed to match
+    quant.sf exactly. Ensembl cDNA headers carry 'gene:' and 'gene_symbol:'
+    tags (real biomedical references); the tiny test FASTA has neither, so this
+    simply returns empty maps there and we fall back to the GTF.
+    """
+    tx2gene, gene2name = {}, {}
+    if not os.path.exists(path):
+        return tx2gene, gene2name
+    gene_re = re.compile(r"\bgene:(\S+)")
+    sym_re = re.compile(r"\bgene_symbol:(\S+)")
+    with open(path) as fh:
+        for line in fh:
+            if not line.startswith(">"):
+                continue
+            header = line[1:].rstrip("\n")
+            tid = header.split()[0]
+            gm = gene_re.search(header)
+            if gm:
+                gid = gm.group(1)
+                tx2gene[tid] = gid
+                sm = sym_re.search(header)
+                if sm:
+                    gene2name[gid] = sm.group(1)
+    return tx2gene, gene2name
+
+
 def read_samples(path):
     with open(path) as fh:
         return list(csv.DictReader(fh))
 
 
 def main():
+    # Two sources of transcript->gene mapping, merged. FASTA-derived entries
+    # (Ensembl 'gene:' tags) take priority because they match salmon's transcript
+    # names exactly; the GTF fills in whatever the FASTA header lacks.
     tx2gene, gene2name = parse_gtf(GTF)
-    print(f"GTF: {len(tx2gene)} transcripts -> {len(set(tx2gene.values()))} genes")
+    tx2gene_fa, gene2name_fa = parse_fasta_headers(TRANSCRIPTOME)
+    tx2gene.update(tx2gene_fa)
+    gene2name.update(gene2name_fa)
+    src = "FASTA headers + GTF" if tx2gene_fa else "GTF"
+    print(f"Mapping source: {src}. "
+          f"{len(tx2gene)} transcripts -> {len(set(tx2gene.values()))} genes")
 
     samples = read_samples(SAMPLES)
     # gene_counts[gene][sample] = summed NumReads
