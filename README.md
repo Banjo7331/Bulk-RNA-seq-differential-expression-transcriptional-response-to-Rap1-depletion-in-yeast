@@ -7,13 +7,16 @@ a clear biological question, quality control, quantification, statistics, and an
 interpretation that connects back to known biology.
 
 ```
-FASTQ ──▶ cutadapt (QC + trim) ──▶ salmon (quantify) ──▶ pydeseq2 (DESeq2) ──▶ figures + interpretation
+FASTQ ─▶ cutadapt ─▶ salmon ─▶ gene counts ─┬▶ pydeseq2 (DESeq2 statistics) ─▶ figures + interpretation
+                                            └▶ L1 logistic regression  (ML discriminative signature)
 ```
 
-Everything is written first as transparent `bash` + Python steps (so each stage
-is easy to read and learn from) and then wrapped as a one-command Snakemake
-workflow. The whole thing runs on the bundled test data in **under a minute** on
-a 2-core laptop, and scales to the full published experiment with a single flag.
+The pipeline is defined declaratively as a **Snakemake workflow** (each step is a
+rule with explicit inputs/outputs, run in parallel and only re-run when
+something changes). Each rule is a small, readable `bash`/Python script, so you
+can follow exactly what every stage does. The whole thing runs on the bundled
+test data in **~1.5 minutes** on a 2-core laptop, and scales to the full
+published experiment with a single flag.
 
 ---
 
@@ -71,6 +74,30 @@ expressed growth/translation genes:
 Direction test: **4 / 4 significant genes are down-regulated after Rap1
 depletion (0 up)** — consistent with Rap1 acting as a transcriptional activator.
 
+### A machine-learning cross-check (and an honest one)
+
+DESeq2 tests each gene independently. As an independent, *multivariate* view, an
+L1-regularised (lasso) logistic-regression classifier asks "which small set of
+genes, together, best predicts whether Rap1 is present or depleted?" The L1
+penalty zeroes out all but a few genes — those are the discriminative signature.
+
+![ML signature](results/figures/ml_gene_importance.png)
+
+What matters is *how the result is reported*, because with only 6 samples a
+classifier can trivially reach 100% training accuracy on noise. So instead:
+
+- **Leave-One-Out CV accuracy: 5/6 (0.83)** — an honest held-out estimate.
+- **Permutation test: observed 0.83 vs chance ≈0.36, p ≈ 0.21** — with n=6 this
+  is *not* statistically significant, and the code says so out loud. The signal
+  is real and consistent, but the sample size is too small to claim certainty.
+- **Biological cross-check: the model independently selects SSA1 and CDC19** —
+  the same top hits DESeq2 found. Two different methods agreeing on the same
+  biology is what makes a signature trustworthy.
+
+This is deliberately the *opposite* of "I ran ML and got 100% accuracy": it
+shows the method, quantifies the uncertainty, and validates against biology —
+which is exactly what distinguishes a useful ML result from a misleading one.
+
 > ⚠️ **Honest scope.** The bundled test data uses nf-core's chromosome-I-only
 > reference (~120 genes) and reads subsampled to ~50k pairs/sample, so the
 > analysis sees a slice of the genome, not the ribosomal-protein programme in
@@ -113,11 +140,16 @@ docker build -t rnaseq-rap1 .
 docker run --rm -v "$PWD":/work -w /work rnaseq-rap1 ./run_all.sh
 ```
 
-### Option C — Snakemake (one-command DAG, parallel, resumable)
+### Option C — Snakemake directly (this is the actual pipeline engine)
+
+`run_all.sh` is just a wrapper that downloads the data and then calls Snakemake.
+To drive the workflow yourself:
 
 ```bash
 pip install snakemake
-cd workflow && snakemake --cores 2
+bash scripts/00_download_data.sh          # fetch inputs first
+snakemake -s workflow/Snakefile --cores 2 # build DAG, run in parallel, resume-safe
+snakemake -s workflow/Snakefile -n        # dry-run: show the job graph without running
 ```
 
 ### Scaling to the full published experiment
@@ -136,7 +168,7 @@ FASTQ libraries from ENA (no login), then runs the identical pipeline. Budget
 
 | Property | Value |
 |----------|-------|
-| Runtime (test data, 12 samples, from scratch incl. index build) | **~43 s** |
+| Runtime (test data, 12 samples, from scratch incl. index build) | **~1.5 min** (~40 s without the 1000-permutation ML test) |
 | Peak RAM | < 2 GB |
 | Cores used | 2 |
 | Input data | ~50 MB (12 paired-end samples) |
@@ -160,6 +192,7 @@ laptop.
 | 2 | `scripts/02_index_quant.sh` | salmon | build transcriptome index; quantify each sample (selective alignment, GC-bias correction) |
 | 3 | `scripts/03_build_counts.py` | pandas | aggregate transcript counts to gene level (tximport-style) |
 | 4 | `scripts/04_deseq2.py` | pydeseq2 | normalise, model (negative binomial), test, and plot |
+| 5 | `scripts/05_ml.py` | scikit-learn | L1 logistic-regression signature + LOO-CV + permutation test + biological cross-check |
 
 The QC metrics (`qc_metrics.py`) are computed by hand — per-base Phred quality,
 GC content, read-length distribution, %≥Q30 — rather than calling a black box,
@@ -181,13 +214,15 @@ so the meaning of each QC number is explicit in the code.
 │   ├── qc_metrics.py       # FASTQ QC metrics, implemented from scratch
 │   ├── 02_index_quant.sh   # salmon index + quantification
 │   ├── 03_build_counts.py  # transcript → gene count matrix
-│   └── 04_deseq2.py        # pydeseq2 DE + all figures
+│   ├── 04_deseq2.py        # pydeseq2 DE + figures
+│   └── 05_ml.py            # L1 classifier: discriminative gene signature
 ├── workflow/
-│   ├── Snakefile           # same pipeline as a Snakemake DAG
+│   ├── Snakefile           # the pipeline as a Snakemake DAG (5 stages)
 │   └── config.yaml
 └── results/
     ├── de_noInd_vs_ind2h.csv
-    └── figures/            # QC, PCA, volcano, MA, heatmap
+    ├── ml_gene_importance.csv
+    └── figures/            # QC, PCA, volcano, MA, heatmap, ML signature
 ```
 
 ---
@@ -205,6 +240,11 @@ so the meaning of each QC number is explicit in the code.
   median-of-ratios size-factor normalisation, gene-wise dispersion shrinkage,
   Wald test, Benjamini–Hochberg FDR. Significance: `padj < 0.05`.
 - **PCA** — log2 of size-factor-normalised counts, top 500 most-variable genes.
+- **ML signature** — features are log2(CPM+1); an L1-penalised logistic
+  regression (scikit-learn, `saga` solver) selects a sparse gene set.
+  Regularisation strength is chosen to retain ≥3 genes. Evaluated by
+  Leave-One-Out CV and a 1000-label-permutation test; selected genes are
+  cross-checked against the DESeq2 hits.
 
 ## Data & citations
 

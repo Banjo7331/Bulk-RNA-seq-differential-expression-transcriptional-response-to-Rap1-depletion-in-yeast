@@ -8,3 +8,4 @@ scipy>=1.10
 scikit-learn>=1.3
 matplotlib>=3.7
 seaborn>=0.12
+snakemake>=7.32          # workflow engine (the pipeline is defined in workflow/Snakefile)

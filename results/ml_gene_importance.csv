@@ -1,0 +1,5 @@
+gene_id,gene_name,coefficient,direction
+YAL005C,SSA1,-1.0893757963702244,higher in control
+YAL038W,CDC19,-0.2932613037786826,higher in control
+YAL042W,ERV46,0.18889664740082474,higher in Rap1-depleted
+YAR009C,YAR009C,0.03167214540570963,higher in Rap1-depleted

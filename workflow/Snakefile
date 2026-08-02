@@ -29,9 +29,11 @@ rule all:
     input:
         "results/gene_counts.csv",
         "results/de_noInd_vs_ind2h.csv",
+        "results/ml_gene_importance.csv",
         expand("results/figures/{fig}.png",
                fig=["qc_per_base_quality", "pca_all_samples",
-                    "volcano", "ma_plot", "heatmap_top_genes"]),
+                    "volcano", "ma_plot", "heatmap_top_genes",
+                    "ml_gene_importance"]),
 
 
 # --- 1. adapter/quality trimming (per sample) ------------------------------
@@ -108,3 +110,16 @@ rule deseq2:
                     "volcano", "ma_plot", "heatmap_top_genes"]),
     shell:
         "python3 scripts/04_deseq2.py"
+
+
+# --- 5. ML: regularised classifier -> discriminative gene signature ---------
+rule ml:
+    input:
+        "results/gene_counts.csv",
+        "results/gene_info.csv",
+        "results/de_noInd_vs_ind2h.csv",   # used for the biological cross-check
+    output:
+        "results/ml_gene_importance.csv",
+        "results/figures/ml_gene_importance.png",
+    shell:
+        "python3 scripts/05_ml.py"
