@@ -83,20 +83,28 @@ depletion (0 up)** — consistent with Rap1 acting as a transcriptional activato
 
 ## How to run
 
-### Option A — local (Python + salmon)
+### Option A — local (Python venv + salmon)
 
 ```bash
-# 1. Python deps
+# 1. Python deps in a virtual environment (required on macOS / any
+#    "externally-managed" Python — do NOT use a global pip install)
+python3 -m venv .venv
+source .venv/bin/activate            # repeat in every new shell
 pip install -r requirements.txt
 
-# 2. salmon binary (or use the Docker image below)
-curl -sL https://github.com/COMBINE-lab/salmon/releases/download/v1.10.0/salmon-1.10.0_linux_x86_64.tar.gz \
-  | tar xz -C tools/
-export PATH="$PWD/tools/salmon-latest_linux_x86_64/bin:$PATH"
+# 2. salmon — install the build for YOUR platform:
+#    macOS:            brew install salmon        (or: conda install -c bioconda salmon)
+#    Linux (x86_64):   the helper below downloads a static binary into tools/
+bash scripts/get_salmon.sh           # Linux only; on macOS use brew/conda instead
 
 # 3. run everything (download → QC → quant → counts → DE → figures)
 ./run_all.sh
 ```
+
+> **Platform note.** The `salmon` release assets are OS-specific. The Linux
+> `x86_64` binary will **not** run on macOS (Intel or Apple Silicon). On a Mac,
+> install salmon with `brew` or `conda`, or just use the Docker image below —
+> which sidesteps the whole platform question.
 
 ### Option B — Docker (nothing to install but Docker)
 
